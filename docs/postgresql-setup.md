@@ -1,6 +1,6 @@
 # Подключение PostgreSQL
 
-REST API запускается с профилем `memory` по умолчанию. Профиль `postgres` используется для проверки подключения и применения миграций через Spring Boot без веб-сервера. Перенос хранения REST API в PostgreSQL описан в [плане интеграции](postgresql-integration-backlog.md).
+REST API запускается с профилем `memory` по умолчанию. Профиль `postgres` подключает PostgreSQL, применяет миграции Flyway и включает JPA-адаптеры. В PostgreSQL сохраняются новые комнаты, слоты и брони, а при отмене меняется статус существующей брони. Порядок запуска и контрольные запросы приведены в отчётах о проверке. [Чтение брони](booking-read-verification.md#чтение-брони-из-postgresql) · [Создание и сохранение после перезапуска](booking-creation-verification.md#создание-комнаты-слота-и-брони-в-postgresql) · [Отмена брони](booking-history-cancellation-verification.md#отмена-брони-в-postgresql)
 
 ## Профили Spring
 
@@ -180,3 +180,62 @@ ROLLBACK;
 ```
 
 После откатов повторный подсчёт подтвердил исходные `4 / 3 / 8 / 6`.
+
+## Проверка миграции V3 и начальных версий броней
+
+30 ноября 2026 года Flyway применил [V3](../src/main/resources/db/migration/V3__add_booking_version.sql) в обеих учебных базах. Миграция добавила в `public.bookings` обязательную колонку `version` типа `bigint` с начальным значением `0`. Оба запуска `PostgresMigrationSmoke` завершились с `BUILD SUCCESS`.
+
+Выполни запросы в каждой базе. Первый подтверждает подключение, второй показывает применённые миграции, третий проверяет начальную версию существующих броней.
+
+```sql
+SELECT current_database();
+
+SELECT version, success
+FROM public.flyway_schema_history
+ORDER BY installed_rank;
+
+SELECT version, COUNT(*) AS booking_count
+FROM public.bookings
+GROUP BY version
+ORDER BY version;
+```
+
+| База | Профили Spring | Версии в истории Flyway | Результат подсчёта броней |
+|---|---|---|---|
+| `booking_app` | `postgres,postgres-dev` | V1, V2, V3. Для каждой `success = true`. | Одна строка с `version = 0` и `booking_count = 6`. |
+| `booking_app_schema_check` | `postgres` | V1, V3. Для обеих `success = true`. | Пустой результат. В проверочной базе нет демонстрационных броней. |
+
+## Проверка контекста JPA и отката транзакции
+
+JPA-сущности описывают три обязательные однонаправленные связи с `FetchType.LAZY`. `TimeSlotEntity.room` использует `time_slots.room_id`, `BookingEntity.user` использует `bookings.user_id`, а `BookingEntity.slot` — `bookings.slot_id`. Внешние ключи и правила удаления заданы в [миграции V1](../src/main/resources/db/migration/V1__create_booking_schema.sql).
+
+[PersistenceContextSmoke](../src/test/java/com/learning/migrations/PersistenceContextSmoke.java) использует комнату Orion из демонстрационной базы `booking_app`. Из корня проекта выполни:
+
+```bash
+SPRING_DATASOURCE_URL='jdbc:postgresql://localhost:5432/booking_app' \
+SPRING_DATASOURCE_USERNAME="$(id -un)" \
+./mvnw -Dtest=PersistenceContextSmoke -Dspring.profiles.active=postgres,postgres-dev test
+```
+
+Тест включает SQL-журнал Hibernate. Прогон 30 ноября 2026 года завершился с `BUILD SUCCESS`. Выполнен один тест без падений, ошибок и пропусков.
+
+| Операция | Наблюдение |
+|---|---|
+| Два `find()` по одному UUID в одном контексте | Оба вызова вернули один экземпляр. Изменение вместимости через первую ссылку было видно через вторую. |
+| `flush()` после изменения вместимости с `4` на `5` | Hibernate обнаружил изменение управляемой сущности и выполнил `UPDATE` в текущей транзакции. |
+| `rollback()` и чтение через новый `EntityManager` | Загружена исходная вместимость `4`. |
+| `clear()` и повторный `find()` | Для прежнего объекта `contains()` вернул `false`. Повторный поиск вернул другой управляемый экземпляр с вместимостью `4`. |
+
+В журнале Hibernate зафиксирован следующий SQL.
+
+```sql
+update public.rooms set capacity=?,description=?,has_projector=?,name=? where id=?;
+```
+
+Контрольный запрос в `booking_app` вернул `4` до запуска теста и `4` после отката.
+
+```sql
+SELECT capacity
+FROM public.rooms
+WHERE id = '00000000-0000-0000-0000-000000000001';
+```

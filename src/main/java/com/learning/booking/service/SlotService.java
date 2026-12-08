@@ -13,6 +13,7 @@ import com.learning.booking.repository.BookingRepository;
 import com.learning.booking.repository.RoomRepository;
 import com.learning.booking.repository.TimeSlotRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -136,6 +137,7 @@ public class SlotService {
         return new PageResponse<SlotResponse>(items, page, size, totalElements);
     }
 
+    @Transactional
     public synchronized SlotResponse createSlot(UUID roomId,CreateSlotRequest slotRequest) {
         User user = userProvider.getCurrentUser();
         Instant now = clock.instant();

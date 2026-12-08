@@ -9,6 +9,7 @@ import com.learning.booking.exception.*;
 import com.learning.booking.repository.BookingRepository;
 import com.learning.booking.repository.TimeSlotRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -49,7 +50,7 @@ public class BookingService {
         this.clock = clock;
     }
 
-
+    @Transactional
     public synchronized BookingResponse createBooking(CreateBookingRequest bookingRequest) {
         User user = provider.getCurrentUser();
 
@@ -68,11 +69,11 @@ public class BookingService {
 
         Booking booking = new Booking(UUID.randomUUID(), user.id(), bookingRequest.slotId(), BookingStatus.ACTIVE, now);
 
-        bookingRepository.save(booking);
-
-        return toBookingResponse(booking, slot);
+        Booking savedBooking = bookingRepository.save(booking);
+        return toBookingResponse(savedBooking, slot);
     }
 
+    @Transactional(readOnly = true)
     public BookingResponse getBooking(UUID bookingId) {
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new BookingNotFoundException("Booking was not found"));
@@ -149,6 +150,7 @@ public class BookingService {
         return new PageResponse<BookingResponse>(items, page, size, totalElements);
     }
 
+    @Transactional
     public synchronized void cancelBooking(UUID bookingId) {
         if (bookingId == null) {
             throw new InvalidBookingDataException("Id must not be null");

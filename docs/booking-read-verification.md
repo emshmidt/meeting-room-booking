@@ -54,4 +54,44 @@
 4. Запросить исходную ACTIVE-бронь от Anna, затем перезапустить приложение от Boris и от Vera. В каждом процессе использовать один и тот же UUID исходной брони.
 5. Перезапустить приложение с `--app.demo-user=anna` и запросить исходную отменённую бронь.
 
-Перезапуск восстанавливает исходные записи и сбрасывает созданные в процессе брони. `app.demo-user` задаёт пользователя на сервере. Запросы и ожидаемые ответы собраны в [bookings.http](../requests/bookings.http).
+В профиле `memory` перезапуск восстанавливает исходные записи и сбрасывает созданные в процессе брони. `app.demo-user` задаёт пользователя на сервере. Запросы и ожидаемые ответы собраны в [bookings.http](../requests/bookings.http).
+
+## Чтение брони из PostgreSQL
+
+Маршрут `GET /api/v1/bookings/{id}` поддерживает профиль `postgres`. Адаптеры Spring Data JPA читают бронь, текущего пользователя и связанный слот. Сервис проверяет доступ владельца или администратора и собирает `BookingResponse` внутри транзакции чтения. Hibernate проверяет схему при запуске с `ddl-auto=validate`.
+
+### Запуск и запросы
+
+Из корня проекта запусти API на базе `booking_app` с демонстрационными данными. Для проверки прав перезапускай процесс с `app.demo-user=anna`, `boris` и `vera`, сохраняя подключение к той же базе. [Настройка подключения](postgresql-setup.md#проверка-подключения)
+
+```bash
+SPRING_DATASOURCE_URL='jdbc:postgresql://localhost:5432/booking_app' \
+SPRING_DATASOURCE_USERNAME="$(id -un)" \
+./mvnw spring-boot:run \
+  -Dspring-boot.run.profiles=postgres,postgres-dev \
+  -Dspring-boot.run.arguments="--app.demo-user=anna --logging.level.org.hibernate.SQL=DEBUG"
+```
+
+```bash
+curl -i 'http://localhost:8080/api/v1/bookings/00000000-0000-0000-0000-000000000001'
+curl -i 'http://localhost:8080/api/v1/bookings/00000000-0000-0000-0000-000000022222'
+```
+
+### Результаты HTTP и SQL
+
+| Условия запроса | HTTP | Результат |
+|---|---:|---|
+| Anna читает свою бронь Orion | 200 | `ACTIVE`, восемь полей `BookingResponse`. |
+| Boris читает ту же бронь | 403 | `FORBIDDEN`, `fieldErrors=[]`. |
+| Vera читает ту же бронь как администратор | 200 | JSON совпадает с ответом Anna. |
+| Vera запрашивает отсутствующую бронь | 404 | `BOOKING_NOT_FOUND`, `fieldErrors=[]`. |
+
+В журнале Hibernate для успешного запроса Vera зафиксированы три запроса `SELECT` по UUID к `public.bookings`, `public.users` и `public.time_slots`. Все восемь полей ответа совпали с результатом контрольного SQL. `createdAt` равен `2026-10-01T09:01:00Z`, а слот Orion начинается `2030-01-14T09:00:00Z` и заканчивается `2030-01-14T10:00:00Z`.
+
+```sql
+SELECT b.id, b.user_id, b.slot_id, b.status, b.created_at,
+       s.room_id, s.starts_at, s.ends_at
+FROM public.bookings b
+JOIN public.time_slots s ON s.id = b.slot_id
+WHERE b.id = '00000000-0000-0000-0000-000000000001';
+```

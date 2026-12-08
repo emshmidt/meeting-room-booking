@@ -10,6 +10,7 @@ import com.learning.booking.dto.RoomResponse;
 import com.learning.booking.exception.ForbiddenOperationException;
 import com.learning.booking.repository.RoomRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Comparator;
 import java.util.List;
@@ -78,6 +79,7 @@ public class RoomService {
         return new PageResponse<RoomResponse>(items, page, size, totalElements);
     }
 
+    @Transactional
     public RoomResponse createRoom(CreateRoomRequest roomRequest) {
         User user = provider.getCurrentUser();
 

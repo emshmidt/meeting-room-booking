@@ -11,7 +11,7 @@ import java.util.UUID;
 
 public interface BookingRepository {
     /**
-     * Сохраняет новое бронирование.
+     * Сохраняет новое бронирование и возвращает его.
      *
      * После успешного сохранения бронирование доступно через
      * findById() и findAll().
@@ -22,7 +22,7 @@ public interface BookingRepository {
      *         или бронирование с таким UUID уже существует
      *         или booking.id равен null
      */
-    void save(Booking booking);
+    Booking save(Booking booking);
 
     /**
      * Находит бронирование по id.

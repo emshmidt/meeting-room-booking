@@ -16,7 +16,7 @@ public class InMemoryBookingRepository implements BookingRepository{
             new HashMap<>();
 
     @Override
-    public synchronized void save(Booking booking) {
+    public synchronized Booking save(Booking booking) {
         if (booking == null) {
             throw new IllegalArgumentException("Booking must not be null");
         }
@@ -28,6 +28,7 @@ public class InMemoryBookingRepository implements BookingRepository{
         }
 
         storage.put(booking.id(), booking);
+        return booking;
     }
 
     @Override
