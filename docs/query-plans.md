@@ -1,3 +1,5 @@
+Исторические планы в начале файла относятся к базе `booking_training`. [Планы текущего API](#планы-запросов-api-в-booking_app) сняты на `booking_app`.
+
 Индексы:
 "time_slots_pkey" Уникальное значение, первичный ключ id таблицы time_slots
 "time_slots_room_id_starts_at_key" Уникальный индекс по паре (room_id, starts_at)
@@ -207,3 +209,208 @@ Execution Time: 0.087 ms
 Добавление строк и изменение индексируемых значений требуют обслуживания индекса; удаление и последующая очистка также создают дополнительную работу. Создание самого индекса требует времени и ресурсов, поэтому решение оценивают с учётом частоты запросов и записей. Ускорение узкого `SELECT` не означает бесплатного ускорения всей работы с таблицей.
 
 Для истории Anna сохранён отдельный план `Seq Scan → Sort`: он возвращает **3 брони**, отбрасывая 3 другие строки. Предложенный индекс `(user_id, created_at DESC, id DESC)` остаётся кандидатом для большой истории; в данном эксперименте он не создавался и его эффект не измерялся.
+
+# Планы запросов API в booking_app
+
+Контрольный прогон **10 декабря 2026 года** выполнен на PostgreSQL **18.7 (Postgres.app)** в базе `booking_app`. В снимке было **5 комнат, 9 слотов и 7 броней**. Запросы повторены с параметрами из [HTTP-проверки](jpa-queries.md#проверка-get-и-сравнение-профилей) в одной транзакции только для чтения с `TimeZone=Europe/Moscow`. Для фильтра доступности зафиксирован `now=2026-12-10T11:37:23Z`.
+
+В SQL ниже параметры заменены литералами. В частности, план доступных слотов отражает условие `status = 'ACTIVE'`. Общий план подготовленного запроса со статусом-параметром может выбрать другой способ чтения. Буферы выполнения на родительских узлах включают обращения дочерних узлов. `Index Searches` и `loops` относятся к работе PostgreSQL внутри одного SQL-запроса.
+
+## Слоты Orion за период
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT s.id, s.ends_at, s.room_id, s.starts_at
+FROM public.time_slots s
+WHERE s.room_id = '00000000-0000-0000-0000-000000000001'
+  AND s.starts_at >= TIMESTAMPTZ '2030-01-14 09:00:00+00'
+  AND s.starts_at <  TIMESTAMPTZ '2030-01-14 11:00:00+00'
+ORDER BY s.starts_at, s.id
+FETCH FIRST 20 ROWS ONLY;
+```
+
+```text
+Limit  (cost=8.18..8.23 rows=2 width=48) (actual time=0.021..0.021 rows=2.00 loops=1)
+  Buffers: shared hit=11
+  ->  Incremental Sort  (cost=8.18..8.23 rows=2 width=48) (actual time=0.020..0.020 rows=2.00 loops=1)
+        Sort Key: starts_at, id
+        Presorted Key: starts_at
+        Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 25kB  Peak Memory: 25kB
+        Buffers: shared hit=11
+        ->  Index Scan using time_slots_room_start_key on time_slots s  (cost=0.15..8.17 rows=1 width=48) (actual time=0.003..0.003 rows=2.00 loops=1)
+              Index Cond: ((room_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (starts_at >= '2030-01-14 12:00:00+03'::timestamp with time zone) AND (starts_at < '2030-01-14 14:00:00+03'::timestamp with time zone))
+              Index Searches: 1
+              Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=29
+Planning Time: 0.150 ms
+Execution Time: 0.029 ms
+```
+
+Узел `Index Scan` по `time_slots_room_start_key` вернул 2 строки при оценке в 1. В `Index Cond` вошли UUID комнаты и обе границы периода. `Incremental Sort` использовал готовый порядок по `starts_at` и дополнил его сортировкой по `id`. Пиковая память сортировки — 25 kB. Для чтения по индексу зафиксировано `shared hit=2`. Значения `12:00+03` и `14:00+03` соответствуют `09:00Z` и `11:00Z`.
+
+## Доступные слоты Orion
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT s.id, s.ends_at, s.room_id, s.starts_at
+FROM public.time_slots s
+WHERE s.room_id = '00000000-0000-0000-0000-000000000001'
+  AND s.starts_at >= TIMESTAMPTZ '2030-01-14 09:00:00+00'
+  AND s.starts_at <  TIMESTAMPTZ '2030-01-14 11:00:00+00'
+  AND s.starts_at >  TIMESTAMPTZ '2026-12-10 11:37:23+00'
+  AND NOT EXISTS (
+    SELECT b.id FROM public.bookings b
+    WHERE b.slot_id = s.id AND b.status = 'ACTIVE'
+  )
+ORDER BY s.starts_at, s.id
+FETCH FIRST 20 ROWS ONLY;
+```
+
+```text
+Limit  (cost=19.49..19.54 rows=2 width=48) (actual time=0.015..0.016 rows=1.00 loops=1)
+  Buffers: shared hit=6
+  ->  Incremental Sort  (cost=19.49..19.54 rows=2 width=48) (actual time=0.015..0.016 rows=1.00 loops=1)
+        Sort Key: s.starts_at, s.id
+        Presorted Key: s.starts_at
+        Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 25kB  Peak Memory: 25kB
+        Buffers: shared hit=6
+        ->  Nested Loop Anti Join  (cost=4.31..19.48 rows=1 width=48) (actual time=0.014..0.014 rows=1.00 loops=1)
+              Join Filter: (b.slot_id = s.id)
+              Rows Removed by Join Filter: 3
+              Buffers: shared hit=6
+              ->  Index Scan using time_slots_room_start_key on time_slots s  (cost=0.15..8.18 rows=1 width=48) (actual time=0.001..0.001 rows=2.00 loops=1)
+                    Index Cond: ((room_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (starts_at >= '2030-01-14 12:00:00+03'::timestamp with time zone) AND (starts_at < '2030-01-14 14:00:00+03'::timestamp with time zone) AND (starts_at > '2026-12-10 14:37:23+03'::timestamp with time zone))
+                    Index Searches: 1
+                    Buffers: shared hit=2
+              ->  Bitmap Heap Scan on bookings b  (cost=4.16..11.27 rows=3 width=16) (actual time=0.005..0.005 rows=2.00 loops=2)
+                    Recheck Cond: (status = 'ACTIVE'::text)
+                    Heap Blocks: exact=2
+                    Buffers: shared hit=4
+                    ->  Bitmap Index Scan on bookings_one_active_per_slot_idx  (cost=0.00..4.16 rows=3 width=0) (actual time=0.003..0.003 rows=4.00 loops=2)
+                          Index Searches: 2
+                          Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=21
+Planning Time: 0.085 ms
+Execution Time: 0.026 ms
+```
+
+Чтение слотов по `time_slots_room_start_key` вернуло 2 строки. В `Index Cond` добавилось строгое условие `starts_at > now`. PostgreSQL реализовал `NOT EXISTS` как `Nested Loop Anti Join`. `Bitmap Index Scan` по частичному `bookings_one_active_per_slot_idx` выполнился дважды, после чего активные брони сопоставлялись со слотами по `Join Filter: b.slot_id = s.id`. У чтения слотов и узла `Bitmap Index Scan` по `shared hit=2`. Доступным остался один слот на `10:00Z`. `Incremental Sort` сохранил порядок `starts_at, id`.
+
+## Первая страница истории Anna
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT b.id, b.user_id, s.id, b.status, b.created_at,
+       s.room_id, s.starts_at, s.ends_at
+FROM public.bookings b
+JOIN public.time_slots s ON s.id = b.slot_id
+WHERE b.user_id = '00000000-0000-0000-0000-000000000001'
+ORDER BY b.created_at DESC, b.id DESC
+FETCH FIRST 2 ROWS ONLY;
+```
+
+```text
+Limit  (cost=38.67..38.68 rows=2 width=120) (actual time=0.010..0.010 rows=2.00 loops=1)
+  Buffers: shared hit=9
+  ->  Sort  (cost=38.67..38.68 rows=3 width=120) (actual time=0.010..0.010 rows=2.00 loops=1)
+        Sort Key: b.created_at DESC, b.id DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=9
+        ->  Nested Loop  (cost=0.15..38.65 rows=3 width=120) (actual time=0.005..0.008 rows=4.00 loops=1)
+              Buffers: shared hit=9
+              ->  Seq Scan on bookings b  (cost=0.00..18.12 rows=3 width=88) (actual time=0.003..0.003 rows=4.00 loops=1)
+                    Filter: (user_id = '00000000-0000-0000-0000-000000000001'::uuid)
+                    Rows Removed by Filter: 3
+                    Buffers: shared hit=1
+              ->  Index Scan using time_slots_pkey on time_slots s  (cost=0.15..6.84 rows=1 width=48) (actual time=0.001..0.001 rows=1.00 loops=4)
+                    Index Cond: (id = b.slot_id)
+                    Index Searches: 4
+                    Buffers: shared hit=8
+Planning:
+  Buffers: shared hit=10
+Planning Time: 0.130 ms
+Execution Time: 0.017 ms
+```
+
+`Seq Scan` передал на соединение 4 брони из 7, ещё 3 строки отбросил фильтр по `user_id`. Чтение по `time_slots_pkey` выполнилось четыре раза внутри одного SQL-запроса. `Sort` использовал `quicksort` и 25 kB, а `Limit` вернул 2 строки. Для всего запроса зафиксировано `shared hit=9`, из них 1 на чтении броней и 8 на поиске слотов.
+
+## Первая страница истории Anna со статусом CANCELLED
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT b.id, b.user_id, s.id, b.status, b.created_at,
+       s.room_id, s.starts_at, s.ends_at
+FROM public.bookings b
+JOIN public.time_slots s ON s.id = b.slot_id
+WHERE b.user_id = '00000000-0000-0000-0000-000000000001'
+  AND b.status = 'CANCELLED'
+ORDER BY b.created_at DESC, b.id DESC
+FETCH FIRST 2 ROWS ONLY;
+```
+
+```text
+Limit  (cost=27.94..27.95 rows=1 width=120) (actual time=0.006..0.007 rows=2.00 loops=1)
+  Buffers: shared hit=7
+  ->  Sort  (cost=27.94..27.95 rows=1 width=120) (actual time=0.006..0.006 rows=2.00 loops=1)
+        Sort Key: b.created_at DESC, b.id DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=7
+        ->  Nested Loop  (cost=0.15..27.93 rows=1 width=120) (actual time=0.004..0.005 rows=3.00 loops=1)
+              Buffers: shared hit=7
+              ->  Seq Scan on bookings b  (cost=0.00..19.75 rows=1 width=88) (actual time=0.002..0.003 rows=3.00 loops=1)
+                    Filter: ((user_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (status = 'CANCELLED'::text))
+                    Rows Removed by Filter: 4
+                    Buffers: shared hit=1
+              ->  Index Scan using time_slots_pkey on time_slots s  (cost=0.15..8.17 rows=1 width=48) (actual time=0.000..0.000 rows=1.00 loops=3)
+                    Index Cond: (id = b.slot_id)
+                    Index Searches: 3
+                    Buffers: shared hit=6
+Planning:
+  Buffers: shared hit=5
+Planning Time: 0.037 ms
+Execution Time: 0.013 ms
+```
+
+`Seq Scan` передал 3 брони при оценке в 1 и отбросил 4 строки. `time_slots_pkey` использовался три раза. `Sort` по `created_at DESC, id DESC` использовал `quicksort` и 25 kB. На страницу попали 2 строки. Для всего запроса зафиксировано `shared hit=7`, из них 1 на чтении броней и 6 на поиске слотов.
+
+## Подсчёт отменённых броней Anna
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT count(b.id)
+FROM public.bookings b
+WHERE b.user_id = '00000000-0000-0000-0000-000000000001'
+  AND b.status = 'CANCELLED';
+```
+
+```text
+Aggregate  (cost=19.75..19.76 rows=1 width=8) (actual time=0.003..0.004 rows=1.00 loops=1)
+  Buffers: shared hit=1
+  ->  Seq Scan on bookings b  (cost=0.00..19.75 rows=1 width=16) (actual time=0.002..0.002 rows=3.00 loops=1)
+        Filter: ((user_id = '00000000-0000-0000-0000-000000000001'::uuid) AND (status = 'CANCELLED'::text))
+        Rows Removed by Filter: 4
+        Buffers: shared hit=1
+Planning:
+  Buffers: shared hit=3
+Planning Time: 0.014 ms
+Execution Time: 0.007 ms
+```
+
+`Seq Scan` передал в агрегат 3 строки при оценке в 1. Фильтр отклонил 4 строки. Сканирование выполнено один раз, `shared hit=1`. `Aggregate` вернул одну строку со значением `3`.
+
+## Контроль выборки и вывод об индексах
+
+Контрольный SQL вернул `all_bookings=4` и `cancelled_bookings=3`. Эти значения совпали с `totalElements` в ответах API. Первая страница с `size=2` содержала `20d66a0e-bc2d-433d-8514-7602ea26c2f0` и `00000000-0000-0000-0000-000000000003` в обоих вариантах истории.
+
+```sql
+SELECT count(*) AS all_bookings,
+       count(*) FILTER (WHERE status = 'CANCELLED') AS cancelled_bookings
+FROM public.bookings
+WHERE user_id = '00000000-0000-0000-0000-000000000001';
+```
+
+Поиск слотов использовал существующий составной индекс даже на девяти строках. В [эксперименте на 100 000 слотах](#эксперимент-с-индексом-на-расширенном-учебном-наборе) запрос с близкими условиями перешёл с `Seq Scan` на `Index Scan`. В запросе API дополнительный ключ `id` оставил `Incremental Sort`.
+
+Индекс `(user_id, created_at DESC, id DESC)` остаётся кандидатом для истории на более крупном наборе. Если планировщик его выберет, индекс может ограничить поиск по пользователю и дать нужный порядок. Для `CANCELLED` понадобится отдельная проверка `status`, поскольку этой колонки в кандидате нет. На семи бронях измерен текущий `Seq Scan` с сортировкой. Оценка эффекта кандидата требует замера на репрезентативном объёме данных. Миграция индекса по результатам этого прогона не добавлена.

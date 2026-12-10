@@ -9,10 +9,7 @@ import com.learning.booking.exception.CancellationClosedException;
 import com.learning.booking.exception.ForbiddenOperationException;
 import com.learning.booking.exception.SlotAlreadyBookedException;
 import com.learning.booking.exception.SlotAlreadyStartedException;
-import com.learning.booking.repository.BookingRepository;
-import com.learning.booking.repository.InMemoryBookingRepository;
-import com.learning.booking.repository.InMemoryTimeSlotRepository;
-import com.learning.booking.repository.TimeSlotRepository;
+import com.learning.booking.repository.*;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -27,7 +24,7 @@ public class BookingServiceTest {
     @Test
     void shouldRejectSecondBookingForSameSlotAndKeepFirstBooking() {
         BookingRepository bookingRepository = new InMemoryBookingRepository();
-        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository();
+        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository(bookingRepository);
 
         User testUser = new User(UUID.randomUUID(), "Veronica", "veronica@test.com", Role.ADMIN);
         CurrentUserProvider provider = () -> testUser;
@@ -41,8 +38,11 @@ public class BookingServiceTest {
                 Instant.parse("2030-01-14T09:00:00Z"),
                 ZoneOffset.UTC
         );
-        BookingService service = new BookingService(bookingRepository, slotRepository, provider, clock);
+        var historyReader = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
 
+        BookingService service = new BookingService(
+                bookingRepository, slotRepository, provider, clock, historyReader
+        );
         BookingResponse response = service.createBooking(new CreateBookingRequest(slot.id()));
 
         assertEquals(testUser.id(), response.userId());
@@ -59,7 +59,7 @@ public class BookingServiceTest {
     @Test
     void shouldRejectCancellationWhenSlotStartsNow() {
         BookingRepository bookingRepository = new InMemoryBookingRepository();
-        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository();
+        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository(bookingRepository);
 
         User testUser = new User(UUID.randomUUID(), "Veronica", "veronica@test.com", Role.USER);
         CurrentUserProvider provider = () -> testUser;
@@ -79,7 +79,11 @@ public class BookingServiceTest {
                 Instant.parse("2030-01-14T10:00:00Z"),
                 ZoneOffset.UTC
         );
-        BookingService service = new BookingService(bookingRepository, slotRepository, provider, clock);
+        var historyReader = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
+
+        BookingService service = new BookingService(
+                bookingRepository, slotRepository, provider, clock, historyReader
+        );
 
         assertThrows(CancellationClosedException.class,
                 () -> service.cancelBooking(booking.id())
@@ -95,7 +99,7 @@ public class BookingServiceTest {
     @Test
     void shouldAllowRepeatedCancellationAfterSlotStart() {
         BookingRepository bookingRepository = new InMemoryBookingRepository();
-        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository();
+        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository(bookingRepository);
 
         User testUser = new User(UUID.randomUUID(), "Veronica", "veronica@test.com", Role.USER);
         CurrentUserProvider provider = () -> testUser;
@@ -115,7 +119,11 @@ public class BookingServiceTest {
                 Instant.parse("2030-01-14T11:00:00Z"),
                 ZoneOffset.UTC
         );
-        BookingService service = new BookingService(bookingRepository, slotRepository, provider, clock);
+        var historyReader = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
+
+        BookingService service = new BookingService(
+                bookingRepository, slotRepository, provider, clock, historyReader
+        );
 
         assertDoesNotThrow(() -> {
             service.cancelBooking(booking.id());
@@ -131,7 +139,7 @@ public class BookingServiceTest {
     @Test
     void shouldRejectCancellationOfAnotherUsersCancelledBooking() {
         BookingRepository bookingRepository = new InMemoryBookingRepository();
-        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository();
+        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository(bookingRepository);
 
         User slotUser = new User(UUID.randomUUID(), "Anna", "anna@test.com", Role.USER);
         User testUser = new User(UUID.randomUUID(), "Boris", "boris@test.com", Role.USER);
@@ -152,8 +160,11 @@ public class BookingServiceTest {
                 Instant.parse("2030-01-14T11:00:00Z"),
                 ZoneOffset.UTC
         );
-        BookingService service = new BookingService(bookingRepository, slotRepository, provider, clock);
+        var historyReader = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
 
+        BookingService service = new BookingService(
+                bookingRepository, slotRepository, provider, clock, historyReader
+        );
 
         assertThrows(ForbiddenOperationException.class,
                 () -> service.cancelBooking(booking.id())
@@ -168,7 +179,7 @@ public class BookingServiceTest {
     @Test
     void shouldAllowRebookingAfterCancellation() {
         BookingRepository bookingRepository = new InMemoryBookingRepository();
-        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository();
+        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository(bookingRepository);
 
         User testUser = new User(UUID.randomUUID(), "Veronica", "veronica@test.com", Role.USER);
         CurrentUserProvider provider = () -> testUser;
@@ -182,8 +193,11 @@ public class BookingServiceTest {
                 Instant.parse("2030-01-14T09:00:00Z"),
                 ZoneOffset.UTC
         );
-        BookingService service = new BookingService(bookingRepository, slotRepository, provider, clock);
+        var historyReader = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
 
+        BookingService service = new BookingService(
+                bookingRepository, slotRepository, provider, clock, historyReader
+        );
 
         BookingResponse response = service.createBooking(new CreateBookingRequest(slot.id()));
 
@@ -196,8 +210,11 @@ public class BookingServiceTest {
                 ZoneOffset.UTC
         );
 
-        BookingService service2 = new BookingService(bookingRepository, slotRepository, provider, clock2);
+        var historyReader2 = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
 
+        BookingService service2 = new BookingService(
+                bookingRepository, slotRepository, provider, clock2, historyReader2
+        );
         service2.cancelBooking(response.id());
 
         BookingResponse canceledBooking = service2.getBooking(response.id());
@@ -212,8 +229,11 @@ public class BookingServiceTest {
                 ZoneOffset.UTC
         );
 
-        BookingService service3 = new BookingService(bookingRepository, slotRepository, provider, clock3);
+        var historyReader3 = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
 
+        BookingService service3 = new BookingService(
+                bookingRepository, slotRepository, provider, clock3, historyReader
+        );
         BookingResponse response3 = service3.createBooking(new CreateBookingRequest(slot.id()));
 
         assertEquals(testUser.id(), response3.userId());
@@ -231,7 +251,7 @@ public class BookingServiceTest {
     @Test
     void shouldRejectBookingWhenSlotStartsNow() {
         BookingRepository bookingRepository = new InMemoryBookingRepository();
-        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository();
+        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository(bookingRepository);
 
         User testUser = new User(UUID.randomUUID(), "Veronica", "veronica@test.com", Role.USER);
         CurrentUserProvider provider = () -> testUser;
@@ -245,7 +265,11 @@ public class BookingServiceTest {
                 Instant.parse("2030-01-14T10:00:00Z"),
                 ZoneOffset.UTC
         );
-        BookingService service = new BookingService(bookingRepository, slotRepository, provider, clock);
+        var historyReader = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
+
+        BookingService service = new BookingService(
+                bookingRepository, slotRepository, provider, clock, historyReader
+        );
 
         assertThrows(SlotAlreadyStartedException.class,
                 () -> service.createBooking(new CreateBookingRequest(slot.id())));
@@ -256,7 +280,7 @@ public class BookingServiceTest {
     @Test
     void shouldPaginateBookingHistoryAfterFilteringByUserAndStatus() {
         BookingRepository bookingRepository = new InMemoryBookingRepository();
-        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository();
+        TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository(bookingRepository);
 
         User annaUser = new User(UUID.randomUUID(), "Anna", "anna@test.com", Role.USER);
         User borisUser = new User(UUID.randomUUID(), "Boris", "boris@test.com", Role.USER);
@@ -294,7 +318,11 @@ public class BookingServiceTest {
                 Instant.parse("2030-01-14T12:00:00Z"),
                 ZoneOffset.UTC
         );
-        BookingService service = new BookingService(bookingRepository, slotRepository, provider, clock);
+        var historyReader = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
+
+        BookingService service = new BookingService(
+                bookingRepository, slotRepository, provider, clock, historyReader
+        );
 
         PageResponse<BookingResponse> page0 = service.getPage(
                 BookingStatus.CANCELLED, 0, 1

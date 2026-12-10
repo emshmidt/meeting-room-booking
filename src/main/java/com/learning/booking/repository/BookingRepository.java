@@ -4,9 +4,11 @@ package com.learning.booking.repository;
 import com.learning.booking.domain.Booking;
 import com.learning.booking.domain.BookingStatus;
 import com.learning.booking.exception.BookingNotFoundException;
+import org.springframework.data.domain.Page;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public interface BookingRepository {
@@ -67,4 +69,7 @@ public interface BookingRepository {
 
     void updateStatus(UUID bookingId, BookingStatus status);
 
+    Set<UUID> findActiveSlotIds(List<UUID> slotIds);
+
+    Page<Booking> findPage(UUID userId, BookingStatus status, int page, int size);
 }

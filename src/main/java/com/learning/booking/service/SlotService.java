@@ -12,7 +12,9 @@ import com.learning.booking.exception.SlotAlreadyExistsException;
 import com.learning.booking.repository.BookingRepository;
 import com.learning.booking.repository.RoomRepository;
 import com.learning.booking.repository.TimeSlotRepository;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -20,10 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 
 import static java.lang.Long.min;
 
@@ -61,6 +60,7 @@ public class SlotService {
         this.clock = clock;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<SlotResponse> getPage(
             UUID roomId,
             OffsetDateTime from,
@@ -84,57 +84,49 @@ public class SlotService {
             throw new InvalidSlotDataException("to", "Конец периода должен быть позже начала");
         }
 
-        Instant now = clock.instant();
-        List<TimeSlot> slots = slotRepository.findAll();
-        List<Booking> bookings = bookingRepository.findAll();
-
         Instant fromInstant = from.toInstant();
         Instant toInstant = to.toInstant();
+        Instant now = clock.instant();
 
-        List<TimeSlot> roomSlots = slots.stream()
-                .filter(slot-> slot.roomId().equals(roomId))
-                .filter(slot -> !slot.startsAt().isBefore(fromInstant) && slot.startsAt().isBefore(toInstant))
-                .toList();
+        Page<SlotResponse> result;
 
-
-        List<TimeSlot> filteredSlots;
         if (availableOnly) {
-            filteredSlots = roomSlots.stream()
-                    .filter(slot -> isSlotAvailable(slot, now, bookings))
+            result = slotRepository.findAvailablePage(roomId, now, fromInstant, toInstant, page, size)
+                    .map(slot -> new SlotResponse(
+                            slot.id(),
+                            slot.roomId(),
+                            slot.startsAt(),
+                            slot.endsAt(),
+                            true
+                    ));;
+        } else {
+            Page<TimeSlot> slots = slotRepository.findPage(
+                    roomId, fromInstant, toInstant, page, size);
+
+            List<UUID> slotIds = slots.getContent().stream()
+                    .map(TimeSlot::id)
                     .toList();
-        } else {
-            filteredSlots = roomSlots;
+
+            Set<UUID> occupiedSlotIds = slotIds.isEmpty()
+                    ? Set.of()
+                    : bookingRepository.findActiveSlotIds(slotIds);
+
+            result = slots.map(slot -> new SlotResponse(
+                    slot.id(),
+                    slot.roomId(),
+                    slot.startsAt(),
+                    slot.endsAt(),
+                    slot.startsAt().isAfter(now) && !occupiedSlotIds.contains(slot.id())
+            ));
         }
 
-        long totalElements = filteredSlots.size();
+        return new PageResponse<>(
+                result.getContent(),
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements()
+        );
 
-
-        List<TimeSlot> sortedSlots = filteredSlots.stream()
-                .sorted(
-                        Comparator.comparing(TimeSlot::startsAt)
-                                .thenComparing(TimeSlot::id)
-                )
-                .toList();
-
-        long offset = (long) page * size;
-
-        List<SlotResponse> items;
-
-        if (offset >= totalElements) {
-            items = List.of();
-        } else {
-            int fromIndex = Math.toIntExact(offset);
-
-            int toIndex = Math.toIntExact(min(offset + size, totalElements));
-
-            items = sortedSlots.subList(fromIndex, toIndex).stream().map(
-                    slot -> new SlotResponse(
-                            slot.id(), slot.roomId(), slot.startsAt(), slot.endsAt(),
-                            isSlotAvailable(slot, now, bookings))
-            ).toList();
-        }
-
-        return new PageResponse<SlotResponse>(items, page, size, totalElements);
     }
 
     @Transactional
@@ -193,7 +185,5 @@ public class SlotService {
 
         return noActiveBookings && slot.startsAt().isAfter(now);
     }
-
-
 
 }

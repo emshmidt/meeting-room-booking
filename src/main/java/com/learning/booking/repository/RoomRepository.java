@@ -1,6 +1,7 @@
 package com.learning.booking.repository;
 
 import com.learning.booking.domain.Room;
+import org.springframework.data.domain.Page;
 
 import java.util.List;
 import java.util.Optional;
@@ -43,4 +44,17 @@ public interface RoomRepository {
      */
 
     List<Room> findAll();
+
+    /**
+     * Возвращает страницу комнат, отсортированных по вместимости,
+     * затем по идентификатору, по возрастанию.
+     *
+     * @param minCapacity минимальная вместимость включительно.
+     *                    Если {@code null}, фильтр по вместимости не применяется.
+     * @param page номер страницы, начиная с нуля
+     * @param size максимальное количество комнат на странице
+     * @return страница комнат с общим количеством записей,
+     *         подходящих под фильтр, до применения пагинации
+     */
+    Page<Room> findPage(Integer minCapacity, int page, int size);
 }

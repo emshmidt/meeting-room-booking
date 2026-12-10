@@ -9,7 +9,9 @@ import com.learning.booking.dto.PageResponse;
 import com.learning.booking.dto.RoomResponse;
 import com.learning.booking.exception.ForbiddenOperationException;
 import com.learning.booking.repository.RoomRepository;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Comparator;
@@ -36,47 +38,23 @@ public class RoomService {
         this.provider = provider;
     }
 
-    public PageResponse<RoomResponse> getPage(
-            Integer minCapacity,
-            int page,
-            int size
-    ) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<RoomResponse> getPage(Integer minCapacity, int page, int size) {
+        Page<RoomResponse> result = roomRepository.findPage(minCapacity, page, size)
+                .map(room -> new RoomResponse(
+                        room.id(),
+                        room.name(),
+                        room.capacity(),
+                        room.hasProjector(),
+                        room.description()
+                ));
 
-        List<Room> rooms = roomRepository.findAll();
-        List<Room> filteredRooms;
-
-        if (minCapacity != null) {
-            filteredRooms = rooms.stream().filter(room -> room.capacity() >= minCapacity).toList();
-        } else {
-            filteredRooms = rooms;
-        }
-
-        long totalElements = filteredRooms.size();
-
-        List<Room> sortedRooms = filteredRooms.stream().sorted(
-                Comparator.comparing(Room::capacity)
-                        .thenComparing(Room::id)
-        )
-                .toList();
-
-        long offset = (long) page * size;
-
-        List<RoomResponse> items;
-
-        if (offset >= totalElements) {
-            items = List.of();
-        } else {
-            int fromIndex = Math.toIntExact(offset);
-
-            int toIndex = Math.toIntExact(min(offset + size, totalElements));
-
-            items = sortedRooms.subList(fromIndex, toIndex).stream().map(
-                    room -> new RoomResponse(room.id(), room.name(),
-                            room.capacity(), room.hasProjector(), room.description())
-            ).toList();
-        }
-
-        return new PageResponse<RoomResponse>(items, page, size, totalElements);
+        return new PageResponse<>(
+                result.getContent(),
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements()
+        );
     }
 
     @Transactional

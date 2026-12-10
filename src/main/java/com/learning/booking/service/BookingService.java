@@ -6,11 +6,15 @@ import com.learning.booking.dto.BookingResponse;
 import com.learning.booking.dto.CreateBookingRequest;
 import com.learning.booking.dto.PageResponse;
 import com.learning.booking.exception.*;
+import com.learning.booking.repository.BookingHistoryReader;
 import com.learning.booking.repository.BookingRepository;
 import com.learning.booking.repository.TimeSlotRepository;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.awt.print.Book;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
@@ -25,11 +29,13 @@ public class BookingService {
     private final TimeSlotRepository slotRepository;
     private final CurrentUserProvider provider;
     private final Clock clock;
+    private final BookingHistoryReader bookingHistoryReader;
 
     BookingService(BookingRepository bookingRepository,
                    TimeSlotRepository slotRepository,
                    CurrentUserProvider provider,
-                   Clock clock
+                   Clock clock,
+                   BookingHistoryReader reader
                    ) {
         if (bookingRepository == null) {
             throw new IllegalArgumentException("Booking repository must not be null");
@@ -43,11 +49,15 @@ public class BookingService {
         if (clock == null) {
             throw new IllegalArgumentException("Clock must not be null");
         }
+        if (reader == null) {
+            throw new IllegalArgumentException("BookingHistoryReader must not be null");
+        }
 
         this.bookingRepository = bookingRepository;
         this.slotRepository = slotRepository;
         this.provider = provider;
         this.clock = clock;
+        this.bookingHistoryReader = reader;
     }
 
     @Transactional
@@ -98,56 +108,22 @@ public class BookingService {
         );
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<BookingResponse> getPage(
             BookingStatus bookingStatus,
             int page,
             int size
     ) {
-        User user = provider.getCurrentUser();
+        UUID userId = provider.getCurrentUser().id();
 
-        List<Booking> bookings = bookingRepository.findAll();
+        Page<BookingResponse> result = bookingHistoryReader.findHistoryPage(userId, bookingStatus, page, size);
 
-        List<Booking> usersBookings = bookings.stream()
-                .filter(b -> b.userId().equals(user.id()))
-                .toList();
-
-        List<Booking> filteredBookings;
-
-        if (bookingStatus == null) {
-            filteredBookings = usersBookings;
-        } else {
-            filteredBookings = usersBookings.stream()
-                    .filter(b -> b.status().equals(bookingStatus))
-                    .toList();
-        }
-
-        long totalElements = filteredBookings.size();
-
-        List<Booking> sortedBookings = filteredBookings.stream().sorted(
-                        Comparator.comparing(Booking::createdAt)
-                                .thenComparing(Booking::id)
-                                .reversed()
-                )
-                .toList();
-
-        long offset = (long) page * size;
-
-        List<BookingResponse> items;
-
-        if (offset >= totalElements) {
-            items = List.of();
-        } else {
-            int fromIndex = Math.toIntExact(offset);
-
-            int toIndex = Math.toIntExact(min(offset + size, totalElements));
-
-            items = sortedBookings.subList(fromIndex, toIndex).stream().map(
-                    b -> toBookingResponse(b, slotRepository.findById(b.slotId())
-                            .orElseThrow(() -> new BookingSlotMissingException("Internal server error")))
-            ).toList();
-        }
-
-        return new PageResponse<BookingResponse>(items, page, size, totalElements);
+        return new PageResponse<>(
+                result.getContent(),
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements()
+        );
     }
 
     @Transactional
