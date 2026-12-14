@@ -72,4 +72,8 @@ public interface BookingRepository {
     Set<UUID> findActiveSlotIds(List<UUID> slotIds);
 
     Page<Booking> findPage(UUID userId, BookingStatus status, int page, int size);
+
+    boolean hasActiveBookingForSlot(UUID slotId);
+
+    Optional<Booking> findForUpdateById(UUID id);
 }

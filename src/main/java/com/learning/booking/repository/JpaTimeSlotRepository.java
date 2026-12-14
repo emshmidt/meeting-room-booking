@@ -100,6 +100,11 @@ public class JpaTimeSlotRepository implements TimeSlotRepository {
         return result.map(this::toDomain);
     }
 
+    @Override
+    public boolean hasSlotStartingAt(UUID roomId, Instant startsAt) {
+        return timeSlotJpaRepository.existsByRoom_IdAndStartsAt(roomId, startsAt);
+    }
+
     private Page<TimeSlot> findPageWithLargeOffset(
             UUID roomId, Instant now, Instant from, Instant to, Pageable pageable, long totalElements
     ) {

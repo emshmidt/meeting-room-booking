@@ -63,4 +63,6 @@ public interface TimeSlotRepository {
 
     Page<TimeSlot> findAvailablePage(UUID roomId, Instant now, Instant from, Instant to,
                             int page, int size);
+
+    boolean hasSlotStartingAt(UUID roomId, Instant startsAt);
 }

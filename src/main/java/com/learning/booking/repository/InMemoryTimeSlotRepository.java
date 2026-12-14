@@ -119,6 +119,13 @@ public class InMemoryTimeSlotRepository implements TimeSlotRepository{
         );
     }
 
+    @Override
+    public synchronized boolean hasSlotStartingAt(UUID roomId, Instant startsAt) {
+        return storage.values().stream().anyMatch(slot ->
+                slot.roomId().equals(roomId) && slot.startsAt().equals(startsAt)
+        );
+    }
+
 
     private boolean isSlotAvailable(TimeSlot slot, Instant now, List<Booking> bookings) {
         boolean noActiveBookings = bookings.stream()

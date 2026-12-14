@@ -130,4 +130,17 @@ public class InMemoryBookingRepository implements BookingRepository{
                 filteredBookings.size()
         );
     }
+
+    @Override
+    public synchronized boolean hasActiveBookingForSlot(UUID slotId) {
+        return storage.values().stream().anyMatch(
+                booking ->
+                booking.slotId().equals(slotId) && booking.status() == BookingStatus.ACTIVE
+        );
+    }
+
+    @Override
+    public Optional<Booking> findForUpdateById(UUID id) {
+        return findById(id);
+    }
 }

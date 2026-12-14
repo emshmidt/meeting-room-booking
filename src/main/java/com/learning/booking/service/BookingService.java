@@ -72,8 +72,7 @@ public class BookingService {
             throw new SlotAlreadyStartedException("Slot already started");
         }
 
-        if (bookingRepository.findAll().stream().filter(b -> b.slotId().equals(bookingRequest.slotId()))
-                .anyMatch(b -> b.status() == BookingStatus.ACTIVE)) {
+        if (bookingRepository.hasActiveBookingForSlot(bookingRequest.slotId())) {
             throw new SlotAlreadyBookedException("Slot already booked");
         }
 
@@ -132,7 +131,7 @@ public class BookingService {
             throw new InvalidBookingDataException("Id must not be null");
         }
 
-        Booking booking = bookingRepository.findById(bookingId)
+        Booking booking = bookingRepository.findForUpdateById(bookingId)
                 .orElseThrow(() -> new BookingNotFoundException("Booking not found"));
 
         User user = provider.getCurrentUser();

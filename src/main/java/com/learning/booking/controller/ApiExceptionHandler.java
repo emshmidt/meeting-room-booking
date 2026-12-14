@@ -3,6 +3,7 @@ package com.learning.booking.controller;
 import com.learning.booking.dto.ErrorResponse;
 import com.learning.booking.dto.FieldErrorResponse;
 import com.learning.booking.exception.*;
+import org.postgresql.util.PSQLException;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -55,9 +56,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(SlotAlreadyBookedException.class)
     ResponseEntity<ErrorResponse> handleSlotAlreadyBooked (SlotAlreadyBookedException ex) {
+        return slotAlreadyBookedResponse();
+    }
+
+    ResponseEntity<ErrorResponse> slotAlreadyBookedResponse () {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ErrorResponse("SLOT_ALREADY_BOOKED", "Слот уже забронирован", List.of()));
     }
+
 
     @ExceptionHandler(SlotAlreadyStartedException.class)
     ResponseEntity<ErrorResponse> handleSlotAlreadyStarted (SlotAlreadyStartedException ex) {
@@ -73,12 +79,38 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(SlotAlreadyExistsException.class)
     ResponseEntity<ErrorResponse> handleSlotAlreadyExists (SlotAlreadyExistsException ex) {
+        return slotAlreadyExistsResponse();
+    }
+
+    ResponseEntity<ErrorResponse> slotAlreadyExistsResponse () {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ErrorResponse("SLOT_ALREADY_EXISTS", "Слот этой комнаты с таким началом уже существует", List.of()));
     }
 
     @ExceptionHandler(Exception.class)
-    ResponseEntity<ErrorResponse> handleUnexpectedException (Exception ex) {
+    ResponseEntity<ErrorResponse> handleUnexpectedException(Exception ex) {
+        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+            if (!(cause instanceof PSQLException postgresException)) {
+                continue;
+            }
+            if (!"23505".equals(postgresException.getSQLState())) {
+                continue;
+            }
+
+            var serverError = postgresException.getServerErrorMessage();
+            if (serverError == null) {
+                continue;
+            }
+
+            String constraint = serverError.getConstraint();
+            if ("bookings_one_active_per_slot_idx".equals(constraint)) {
+                return slotAlreadyBookedResponse();
+            }
+            if ("time_slots_room_start_key".equals(constraint)) {
+                return slotAlreadyExistsResponse();
+            }
+        }
+
         logger.error("Ошибка при обработке запроса", ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ErrorResponse("INTERNAL_ERROR", "Внутренняя ошибка сервиса", List.of()));

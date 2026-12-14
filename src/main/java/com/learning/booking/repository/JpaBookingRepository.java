@@ -113,6 +113,16 @@ public class JpaBookingRepository implements BookingRepository, BookingHistoryRe
         return result.map(this::toDomain);
     }
 
+    @Override
+    public boolean hasActiveBookingForSlot(UUID slotId) {
+        return bookingJpaRepository.existsBySlot_IdAndStatus(slotId, BookingStatus.ACTIVE);
+    }
+
+    @Override
+    public Optional<Booking> findForUpdateById(UUID id) {
+        return bookingJpaRepository.findForUpdateById(id).map(this::toDomain);
+    }
+
     private Page<Booking> findPageWithLargeOffset(
             UUID userId, BookingStatus status, Pageable pageable, long totalElements) {
         List<?> rows;

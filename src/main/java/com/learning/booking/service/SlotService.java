@@ -155,13 +155,7 @@ public class SlotService {
             throw new InvalidSlotDataException("endsAt", "Слот должен длиться 60 минут");
         }
 
-
-        List<TimeSlot> slots = slotRepository.findAll();
-        List<TimeSlot> roomSlots = slots.stream()
-                .filter(slot -> slot.roomId().equals(roomId))
-                .filter(slot -> slot.startsAt().equals(startsAt))
-                .toList();
-        if (!roomSlots.isEmpty()) {
+        if (slotRepository.hasSlotStartingAt(roomId, startsAt)) {
             throw new SlotAlreadyExistsException("Slot for this room with this startsAt already exists");
         }
 
@@ -173,17 +167,7 @@ public class SlotService {
 
         return new SlotResponse(
                 newSlot.id(), newSlot.roomId(), newSlot.startsAt(), newSlot.endsAt(),
-                isSlotAvailable(newSlot, now, bookingRepository.findAll())
+                startsAt.isAfter(now)
         );
     }
-
-
-    private boolean isSlotAvailable(TimeSlot slot, Instant now, List<Booking> bookings) {
-        boolean noActiveBookings = bookings.stream()
-                .filter(booking -> booking.slotId().equals(slot.id()))
-                .noneMatch(booking -> booking.status() == BookingStatus.ACTIVE);
-
-        return noActiveBookings && slot.startsAt().isAfter(now);
-    }
-
 }

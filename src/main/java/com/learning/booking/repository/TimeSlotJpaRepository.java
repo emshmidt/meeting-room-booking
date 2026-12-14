@@ -81,4 +81,5 @@ public interface TimeSlotJpaRepository extends JpaRepository<TimeSlotEntity, UUI
             @Param("toExclusive") Instant toExclusive,
             @Param("activeStatus") BookingStatus activeStatus);
 
+    boolean existsByRoom_IdAndStartsAt(UUID roomId, Instant startsAt);
 }

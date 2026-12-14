@@ -3,13 +3,16 @@ package com.learning.booking.repository;
 import com.learning.booking.domain.BookingStatus;
 import com.learning.booking.dto.BookingResponse;
 import com.learning.booking.persistence.entity.BookingEntity;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface BookingJpaRepository extends JpaRepository<BookingEntity, UUID> {
@@ -61,5 +64,10 @@ public interface BookingJpaRepository extends JpaRepository<BookingEntity, UUID>
     Page<BookingResponse> findHistoryByUser(
             @Param("userId") UUID userId,
             Pageable pageable);
+
+    boolean existsBySlot_IdAndStatus(UUID slotId, BookingStatus status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<BookingEntity> findForUpdateById(UUID id);
 }
 
