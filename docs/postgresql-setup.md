@@ -14,12 +14,13 @@ REST API запускается с профилем `memory` по умолчан
 
 ## Локальные базы
 
-Сервер PostgreSQL `18.7` из Postgres.app доступен на `localhost:5432`. Для Spring Boot подготовлены две базы со схемой `public`.
+Сервер PostgreSQL `18.7` из Postgres.app доступен на `localhost:5432`. Для Spring Boot используются отдельные базы со схемой `public`.
 
 | База | Назначение |
 |---|---|
 | `booking_app_schema_check` | Проверка применения схемы с нуля. |
 | `booking_app` | Схема V1 и демонстрационные данные V2. |
+| `booking_app_acceptance` | Чистая установка и сохранность брони при перезапуске. |
 
 ## Проверка подключения
 
@@ -204,6 +205,105 @@ ORDER BY version;
 |---|---|---|---|
 | `booking_app` | `postgres,postgres-dev` | V1, V2, V3. Для каждой `success = true`. | Одна строка с `version = 0` и `booking_count = 6`. |
 | `booking_app_schema_check` | `postgres` | V1, V3. Для обеих `success = true`. | Пустой результат. В проверочной базе нет демонстрационных броней. |
+
+## Чистая установка и сохранность брони при перезапуске
+
+Приёмка от 15 декабря 2026 года выполнена на PostgreSQL `18.7` в базе `booking_app_acceptance`. Приложение запущено из JAR с профилями `postgres,postgres-dev` и пользователем `anna`. Оба перезапуска JVM использовали тот же JAR, те же профили и ту же БД.
+
+### Подготовка и контроль схемы
+
+Из корня репозитория создай отдельную пустую БД. Для повторного прогона поменяй `BOOKING_ACCEPTANCE_DATABASE`. База с результатами этого прогона уже содержит сохранённую бронь.
+
+```bash
+export BOOKING_ACCEPTANCE_DATABASE=booking_app_acceptance
+export SPRING_DATASOURCE_USERNAME="$(id -un)"
+export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/$BOOKING_ACCEPTANCE_DATABASE"
+
+createdb -h localhost -p 5432 -U "$SPRING_DATASOURCE_USERNAME" "$BOOKING_ACCEPTANCE_DATABASE"
+./mvnw -DskipTests package
+java -jar target/meeting-room-booking-0.0.1-SNAPSHOT.jar \
+  --spring.profiles.active=postgres,postgres-dev --app.demo-user=anna
+```
+
+В отдельном терминале открой `psql` в той же БД. Выполни снимок до POST и повтори его после второго перезапуска.
+
+```sql
+SELECT current_database();
+
+SELECT version, description, checksum, success
+FROM public.flyway_schema_history
+ORDER BY installed_rank;
+
+SELECT (SELECT count(*) FROM public.rooms) AS rooms,
+       (SELECT count(*) FROM public.users) AS users,
+       (SELECT count(*) FROM public.time_slots) AS slots,
+       (SELECT count(*) FROM public.bookings) AS bookings;
+
+SELECT id, status, version
+FROM public.bookings
+ORDER BY id;
+
+\d+ public.time_slots
+\d+ public.bookings
+```
+
+При первом запуске Flyway применил три миграции к схеме `public` и завершил на версии V3. `current_database()` вернул `booking_app_acceptance`. После двух перезапусков контрольная выборка вернула те же строки.
+
+| Версия | Описание | Контрольная сумма | Успех |
+|---:|---|---:|---|
+| 1 | create booking schema | 1327921915 | `true` |
+| 2 | insert demo data | 397731764 | `true` |
+| 3 | add booking version | 1160331308 | `true` |
+
+В `time_slots` подтверждены FK `time_slots_room_fk`, уникальность пары `(room_id, starts_at)` и CHECK на часовой интервал и начало в целый час UTC. В `bookings` подтверждены FK на пользователя и слот, CHECK на `ACTIVE`/`CANCELLED`, частичный уникальный индекс `bookings_one_active_per_slot_idx` по `slot_id` для `status = 'ACTIVE'`, а также значения по умолчанию `CURRENT_TIMESTAMP` для `created_at` и `0` для `version`.
+
+### HTTP-запросы и перезапуски
+
+Найди свободный слот Vega на 14 января 2030 года с 10:00 до 11:00 UTC. Из ответа возьми `id` слота. В этом прогоне это `00000000-0000-0000-0000-000000000005`.
+
+```bash
+BASE_URL='http://localhost:8080'
+ROOM_ID='00000000-0000-0000-0000-000000000002'
+
+curl -sS -G "$BASE_URL/api/v1/rooms/$ROOM_ID/slots" \
+  --data-urlencode 'from=2030-01-14T10:00:00Z' \
+  --data-urlencode 'to=2030-01-14T11:00:00Z' \
+  --data-urlencode 'availableOnly=true'
+
+SLOT_ID='00000000-0000-0000-0000-000000000005'
+curl -sS -i -X POST "$BASE_URL/api/v1/bookings" \
+  -H 'Content-Type: application/json' \
+  --data "$(printf '{"slotId":"%s"}' "$SLOT_ID")"
+```
+
+Сохрани `Location` из `201 Created`. Останови JVM, повтори команду запуска и выполни GET по этому пути. Затем выполни DELETE, снова перезапусти приложение и повтори тот же GET. Для нового прогона используй `Location` из его ответа.
+
+```bash
+BOOKING_LOCATION='/api/v1/bookings/f65cb688-77b1-4a10-ba79-a0594bff2ba7'
+curl -sS -i "$BASE_URL$BOOKING_LOCATION"             # После первого перезапуска
+curl -sS -i -X DELETE "$BASE_URL$BOOKING_LOCATION"
+curl -sS -i "$BASE_URL$BOOKING_LOCATION"             # После второго перезапуска
+```
+
+После создания и после второго перезапуска сверь запись в PostgreSQL. Подставь UUID из `Location`.
+
+```sql
+\set booking_id 'f65cb688-77b1-4a10-ba79-a0594bff2ba7'
+
+SELECT id, slot_id, status, version,
+       created_at AT TIME ZONE 'UTC' AS created_at_utc
+FROM public.bookings
+WHERE id = :'booking_id'::uuid;
+```
+
+| Операция | Фактический результат |
+|---|---|
+| POST брони от Anna | `201 Created`. `Location: /api/v1/bookings/f65cb688-77b1-4a10-ba79-a0594bff2ba7`. UUID совпал с телом ответа. В PostgreSQL бронь `ACTIVE` с `version = 0`. |
+| GET после первого перезапуска | `200 OK`. Бронь `ACTIVE`, все поля ответа совпали с POST. |
+| DELETE | `204 No Content`, тело пустое. |
+| GET после второго перезапуска | `200 OK`. Тот же UUID, статус `CANCELLED`. В PostgreSQL сохранена та же строка с `version = 1`. |
+
+Во всех трёх HTTP-ответах с телом `createdAt` равен `2026-12-15T11:23:14.770903Z`. Контрольный SQL после POST и после отмены вернул тот же момент в UTC. Количества изменились с `4 / 3 / 8 / 6` на `4 / 3 / 8 / 7`. У шести демонстрационных броней сохранились исходные UUID, статусы и версии `0`.
 
 ## Проверка контекста JPA и отката транзакции
 

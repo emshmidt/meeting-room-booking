@@ -2,14 +2,14 @@
 
 Проект REST API для бронирования переговорных комнат с часовыми слотами. Контракт предусматривает поиск свободных слотов, создание и отмену броней с сохранением истории, а также добавление комнат и слотов администраторами.
 
-На Spring Boot с Spring Web MVC и Validation реализованы восемь операций API. Пользователи могут просматривать комнаты, искать слоты, создавать и читать брони, смотреть свою историю и отменять бронирования. Администраторы также создают комнаты и часовые слоты. Контракт доступен через OpenAPI и Swagger UI. Приложение хранит данные в памяти и при каждом запуске загружает исходный набор.
+На Spring Boot с Spring Web MVC и Validation реализованы восемь операций API. Пользователи могут просматривать комнаты, искать слоты, создавать и читать брони, смотреть свою историю и отменять бронирования. Администраторы также создают комнаты и часовые слоты. Контракт доступен через OpenAPI и Swagger UI. Приложение поддерживает хранение в памяти и постоянное хранение в PostgreSQL.
 
 ## Что добавлено
 
 - Доменная модель: `Room`, `User`, `TimeSlot`, `Booking`, роли `USER`/`ADMIN` и статусы `ACTIVE`/`CANCELLED`.
 - In-memory репозитории с синхронизированным доступом, проверкой повторных UUID и возвратом неизменяемых снимков данных.
-- `DemoDataInitializer` с фиксированным набором из 4 комнат, 3 пользователей, 8 слотов и 6 броней.
-- Профиль `memory` для API и обычных тестов. Профиль `postgres` настраивает JDBC и Flyway для отдельной проверки подключения и миграций.
+- Демонстрационные данные загружаются через `DemoDataInitializer` в профиле `memory` или через миграцию Flyway V2 в профилях `postgres,postgres-dev`.
+- Профиль `memory` для запуска в памяти и штатных тестов. Профиль `postgres` подключает JPA-репозитории, JDBC и миграции Flyway для всех восьми операций API.
 - UTC `Clock` и `CurrentUserProvider` с выбором демонстрационного пользователя через конфигурацию сервера.
 - `RoomController`, `RoomService`, `RoomResponse` и `PageResponse<T>`: GET комнат с фильтром вместимости, сортировкой, пагинацией и отклонением неверных параметров с HTTP 400.
 - `CreateRoomRequest` и POST комнат: роль ADMIN, проверки полей до сохранения, серверный UUID и ответ 201; предметные ошибки отдельно переводятся в 400/403.
@@ -18,9 +18,9 @@
 - `GET /api/v1/bookings/{id}` доступен владельцу или ADMIN. `GET /api/v1/bookings` возвращает собственную историю, а `DELETE /api/v1/bookings/{id}` отменяет бронь с сохранением записи.
 - Unit-тест `RoomServiceTest`, проверяющий фильтр, оба ключа сортировки, страницы, общий счётчик и большое смещение.
 
-## Spring Boot: сборка и запуск
+## Сборка, запуск и тесты
 
-### Версии и требования
+### Требования и профили
 
 | Компонент | Версия |
 |---|---|
@@ -28,34 +28,80 @@
 | Spring Boot | 4.1.2 |
 | springdoc OpenAPI | 3.2.0 |
 | Maven | 3.10.0 через Maven Wrapper 3.3.4 |
+| PostgreSQL для профиля `postgres` | Проверено на 18.7 |
 
-Для первой сборки нужен доступ к репозиторию зависимостей. Выполняйте команды из корня репозитория.
+Выполняйте команды из корня репозитория. При первой сборке нужен доступ к репозиторию зависимостей.
 
-### Команды
+| Профиль | Хранилище и начальные данные |
+|---|---|
+| `memory` (по умолчанию) | Данные в памяти. При каждом запуске загружаются 4 комнаты, 3 пользователя, 8 слотов и 6 броней. |
+| `postgres` | Данные в PostgreSQL. Flyway применяет V1 и V3, Hibernate проверяет схему. Для запросов от демонстрационного пользователя в БД должна быть его запись. |
+| `postgres,postgres-dev` | Flyway применяет V1–V3 к новой БД. V2 один раз загружает демонстрационные данные. При перезапуске с тем же JDBC URL записи сохраняются. |
 
-Проверьте, что Wrapper использует JDK 21, соберите проект и запустите JAR от Anna.
+### Сборка и запуск в памяти
 
 ```bash
 ./mvnw -v
-./mvnw clean verify
-java -jar target/meeting-room-booking-0.0.1-SNAPSHOT.jar --app.demo-user=anna
+./mvnw -Dspring.profiles.active=memory clean verify
+
+java -jar target/meeting-room-booking-0.0.1-SNAPSHOT.jar \
+  --spring.profiles.active=memory --app.demo-user=anna
 ```
 
-Для запуска из исходников можно использовать `./mvnw spring-boot:run`. Перед новым запуском остановите предыдущий процесс через Ctrl+C, чтобы освободить порт `8080`.
+`clean verify` запускает штатные тесты и собирает исполняемый JAR. Отчёты Surefire сохраняются в `target/surefire-reports`.
 
-### Конфигурация и HTTP-проверка
+### Запуск с PostgreSQL
 
-Сервер выбирает демонстрационного пользователя один раз при запуске. Подставьте в команду `--app.demo-user=boris` для другого пользователя с ролью USER или `--app.demo-user=vera` для ADMIN. По умолчанию используется Anna. В профиле `memory`, который используется по умолчанию, перезапуск сбрасывает изменения и восстанавливает исходный набор. HTTP-аутентификация запланирована.
+Запустите локальный PostgreSQL и создайте отдельную пустую БД через `createdb` или SQL-клиент. В примере имя локальной роли совпадает с системным именем. Укажите свою роль в `SPRING_DATASOURCE_USERNAME`. Для подключения с паролем задайте `SPRING_DATASOURCE_PASSWORD` в окружении.
 
-В другом терминале запросите первую страницу комнат вместимостью от 8 человек.
+```bash
+export BOOKING_DATABASE=booking_app_local
+export SPRING_DATASOURCE_USERNAME="$(id -un)"
+export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/$BOOKING_DATABASE"
+
+createdb -h localhost -p 5432 -U "$SPRING_DATASOURCE_USERNAME" "$BOOKING_DATABASE"
+```
+
+Выполните `createdb` при первом запуске. Для следующих запусков используйте те же параметры подключения и JAR из сборки выше.
+
+```bash
+java -jar target/meeting-room-booking-0.0.1-SNAPSHOT.jar \
+  --spring.profiles.active=postgres,postgres-dev --app.demo-user=anna
+```
+
+По умолчанию сервер слушает порт `8080`. Для второго экземпляра укажите `--server.port=8081`. Параметр `--app.demo-user` задаёт пользователя при старте JVM. Значения `anna` и `boris` используют роль USER, `vera` — ADMIN. При смене пользователя с тем же JDBC URL приложение работает с теми же данными. [Подключение PostgreSQL и Flyway](docs/postgresql-setup.md)
+
+### Интеграционные тесты PostgreSQL
+
+Используйте отдельную тестовую БД. Для проверки миграций на пустой БД создайте её до запуска Maven. Направьте JDBC URL и `BOOKING_EXPECTED_DATABASE` в эту БД.
+
+```bash
+export BOOKING_EXPECTED_DATABASE=booking_app_test
+export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/$BOOKING_EXPECTED_DATABASE"
+export SPRING_DATASOURCE_USERNAME="$(id -un)"
+
+createdb -h localhost -p 5432 -U "$SPRING_DATASOURCE_USERNAME" "$BOOKING_EXPECTED_DATABASE"
+
+./mvnw -Dtest=PostgresMigrationSmoke \
+  -Dspring.profiles.active=postgres,postgres-dev test
+./mvnw -Dtest=BookingRollbackSmoke test
+./mvnw -Dtest=BookingTimeBoundarySmoke,BookingAdminTimeBoundarySmoke test
+./mvnw -Dtest=BookingPersistenceAcceptanceSmoke test
+```
+
+Для `BookingRollbackSmoke` нужны свободные слоты из V2. Прогон с фиксацией сохраняет бронь на слоте `…0006`. Перед тестами с фиксированным `Clock` загрузите данные временной границы, а перед `BookingPersistenceAcceptanceSmoke` — отдельный слот Luna. [Проверка фиксации и отката](docs/jpa-transactions.md#проверка-фиксации-и-отката-брони) · [Данные для фиксированного Clock](docs/jpa-transactions.md#проверка-границы-startsat) · [Подготовка слота Luna](docs/build-verification.md#запуск-bookingpersistenceacceptancesmoke)
+
+### HTTP-проверка и документация API
+
+После запуска с демонстрационными данными запросите первую страницу комнат вместимостью от восьми человек.
 
 ```bash
 curl -i 'http://localhost:8080/api/v1/rooms?minCapacity=8&size=2'
 ```
 
-Ожидаемый ответ — `200 OK`, в `items` идут Vega и Sirius, `totalElements=3`.
+На исходном наборе ожидается `200 OK`, в `items` идут Vega и Sirius, `totalElements=3`. Для проверки бронирования найдите свободный будущий слот, отправьте `POST /api/v1/bookings` с его UUID и прочитайте бронь по `Location` из ответа `201`. [Swagger UI](http://localhost:8080/swagger-ui/index.html) · [OpenAPI](http://localhost:8080/v3/api-docs) · [Контракт API](docs/api-contract.md)
 
-Откройте [Swagger UI](http://localhost:8080/swagger-ui/index.html) или [спецификацию OpenAPI](http://localhost:8080/v3/api-docs). Для короткой проверки от Anna найдите свободный будущий слот через `GET /api/v1/rooms/{roomId}/slots` с `availableOnly=true`, передайте его UUID в `POST /api/v1/bookings` и выполните GET по `Location` из ответа `201 Created`. Пример параметров поиска и весь порядок запросов есть в [отчёте о проверке API](docs/api-verification.md).
+Результаты и команды повторного запуска приведены в отчётах. [Приёмка PostgreSQL](docs/postgresql-verification.md) · [HTTP-проверки](docs/api-verification.md#приёмка-rest-api-на-postgresql) · [Сборка, тесты и Swagger](docs/build-verification.md)
 
 ### Как проходит запрос бронирования
 
@@ -128,7 +174,7 @@ Spring MVC читает JSON и валидирует `CreateBookingRequest`. `Bo
 }
 ```
 
-Для неверных параметров сейчас используется стандартное тело ошибки Spring Boot. Например, ответ на `?page=-1`:
+В этом прогоне для неверных параметров использовалось стандартное тело ошибки Spring Boot. Например, ответ на `?page=-1`:
 
 ```json
 {
@@ -139,7 +185,7 @@ Spring MVC читает JSON и валидирует `CreateBookingRequest`. `Bo
 }
 ```
 
-Статусы 400 проверены. Единый формат ошибок `code`, `message`, `fieldErrors` пока не реализован.
+Актуальный формат ошибок `code`, `message`, `fieldErrors` описан в [контракте API](docs/api-contract.md#таблица-ошибок).
 
 ### Автоматические тесты — 5 ноября 2026 года
 
@@ -262,11 +308,11 @@ GET применяет период `[from, to)` по началу слота, a
 - Пара `(room_id, starts_at)` уникальна. Вместе с длительностью и выравниванием это исключает пересечения слотов одной комнаты.
 - У слота может быть не более одной ACTIVE-брони; CANCELLED-записи сохраняются в истории. Правило ACTIVE обеспечивает частичный уникальный индекс `bookings_one_active_per_slot_idx`.
 - Бронирование и отмена активной брони разрешены до начала слота. Отменять может владелец или ADMIN; повтор уже успешной отмены не изменяет данные.
-- Полный набор HTTP-операций, DTO и ролей описан в контракте. В памяти реализованы восемь маршрутов — GET/POST комнат, GET/POST слотов, создание брони, чтение одной брони, собственная история и отмена. Создание и отмена защищены монитором BookingService в пределах процесса. Частичный уникальный индекс относится к SQL-схеме. Перенос хранения REST API в PostgreSQL описан в [плане интеграции](docs/postgresql-integration-backlog.md).
+- Все восемь маршрутов поддерживаются в профилях `memory` и `postgres`. В PostgreSQL частичный уникальный индекс защищает создание брони при работе нескольких экземпляров API, а отмена выполняется в транзакции с блокировкой строки. [Границы транзакций и конкурентные запросы](docs/jpa-transactions.md)
 
-## Локальная PostgreSQL
+## Ручные SQL-сценарии
 
-Параметры подключения из Spring Boot и отдельная JDBC-проверка описаны в [настройке PostgreSQL](docs/postgresql-setup.md). Параметры ниже относятся к ручным SQL-сценариям.
+Ниже приведено окружение сохранённого прогона SQL-сценариев. При запуске REST API схему создаёт Flyway. [Настройка PostgreSQL для API](docs/postgresql-setup.md)
 
 | Параметр | Значение |
 |---|---|
@@ -308,10 +354,11 @@ GET применяет период `[from, to)` по началу слота, a
 
 SQL-отчёт описывает успешную бронь, конфликт второй ACTIVE, отмену, повторное бронирование и отказ при неверных данных. Количества выше относятся к исходному набору до изменений в сценариях. Фактические ответы запущенного сервиса приведены в [отчёте о проверке API](docs/api-verification.md).
 
-## Следующие этапы
+## Следующие задачи
 
-- Перенести схему в миграции Flyway и подключить JPA-репозитории к REST API.
-- Реализовать аутентификацию и проверку прав через Spring Security.
+- Подключить Testcontainers для интеграционных проверок PostgreSQL с отдельной базой на каждый прогон.
+- Расширить проверки REST API с MockMvc и проверки сервисов с Mockito.
+- Реализовать регистрацию, вход и проверку ролей через Spring Security.
 
 ## Карта материалов
 

@@ -10,8 +10,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 				title = "API бронирования комнат",
 				version = "v1",
 				description = "При запуске сервер выбирает демонстрационного пользователя "
-						+ "по настройке app.demo-user. Данные хранятся в памяти "
-						+ "и сбрасываются при перезапуске. Аутентификация запланирована."
+						+ "по настройке app.demo-user. В профиле memory исходные данные загружаются при каждом "
+						+ "запуске. В PostgreSQL записи сохраняются при перезапуске. Аутентификация запланирована."
 		)
 )
 @SpringBootApplication
