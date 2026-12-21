@@ -11,6 +11,8 @@ import com.learning.booking.exception.SlotAlreadyBookedException;
 import com.learning.booking.exception.SlotAlreadyStartedException;
 import com.learning.booking.repository.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -56,17 +58,24 @@ public class BookingServiceTest {
         assertEquals(response.id(), bookingRepository.findAll().getFirst().id());
     }
 
-    @Test
-    void shouldRejectCancellationWhenSlotStartsNow() {
+    @ParameterizedTest(name = "Смещение {0} с, ожидаемый статус {1}")
+    @CsvSource({
+            "-1, CANCELLED",
+            "0, ACTIVE",
+            "1, ACTIVE"
+    })
+    void shouldCancelActiveBookingOnlyBeforeSlotStarts(
+            long secondsFromStart, BookingStatus expectedStatus
+    ) {
         BookingRepository bookingRepository = new InMemoryBookingRepository();
         TimeSlotRepository slotRepository = new InMemoryTimeSlotRepository(bookingRepository);
 
         User testUser = new User(UUID.randomUUID(), "Veronica", "veronica@test.com", Role.USER);
         CurrentUserProvider provider = () -> testUser;
 
-        Instant from = Instant.parse("2030-01-14T10:00:00Z");
-        Instant to = Instant.parse("2030-01-14T11:00:00Z");
-        TimeSlot slot = new TimeSlot(UUID.randomUUID(), UUID.randomUUID(), from, to);
+        Instant startsAt = Instant.parse("2030-01-14T10:00:00Z");
+        Instant endsAt = Instant.parse("2030-01-14T11:00:00Z");
+        TimeSlot slot = new TimeSlot(UUID.randomUUID(), UUID.randomUUID(), startsAt, endsAt);
         slotRepository.save(slot);
 
         Booking booking = new Booking(
@@ -75,25 +84,26 @@ public class BookingServiceTest {
         );
         bookingRepository.save(booking);
 
-        Clock clock = Clock.fixed(
-                Instant.parse("2030-01-14T10:00:00Z"),
-                ZoneOffset.UTC
-        );
+        Clock clock = Clock.fixed(startsAt.plusSeconds(secondsFromStart), ZoneOffset.UTC);
         var historyReader = new InMemoryBookingHistoryReader(bookingRepository, slotRepository);
 
         BookingService service = new BookingService(
                 bookingRepository, slotRepository, provider, clock, historyReader
         );
 
-        assertThrows(CancellationClosedException.class,
-                () -> service.cancelBooking(booking.id())
-        );
+        if (secondsFromStart < 0) {
+            service.cancelBooking(booking.id());
+        } else {
+            assertThrows(CancellationClosedException.class,
+                    () -> service.cancelBooking(booking.id())
+            );
+        }
 
-        Booking newBooking = bookingRepository.findById(booking.id())
-                .orElseThrow();
+            Booking newBooking = bookingRepository.findById(booking.id())
+                    .orElseThrow();
 
-        assertEquals(BookingStatus.ACTIVE, newBooking.status());
-        assertEquals(1, bookingRepository.findAll().size());
+            assertEquals(expectedStatus, newBooking.status());
+            assertEquals(1, bookingRepository.findAll().size());
     }
 
     @Test
