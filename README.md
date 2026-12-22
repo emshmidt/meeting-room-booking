@@ -42,13 +42,13 @@
 
 ```bash
 ./mvnw -v
-./mvnw -Dspring.profiles.active=memory clean verify
+./mvnw clean package
 
 java -jar target/meeting-room-booking-0.0.1-SNAPSHOT.jar \
   --spring.profiles.active=memory --app.demo-user=anna
 ```
 
-`clean verify` запускает штатные тесты и собирает исполняемый JAR. Отчёты Surefire сохраняются в `target/surefire-reports`.
+`clean package` запускает быстрые тесты и собирает исполняемый JAR. Отчёты Surefire сохраняются в `target/surefire-reports`.
 
 ### Запуск с PostgreSQL
 
@@ -73,7 +73,42 @@ java -jar target/meeting-room-booking-0.0.1-SNAPSHOT.jar \
 
 ### Интеграционные тесты PostgreSQL
 
-Используйте отдельную тестовую БД. Для проверки миграций на пустой БД создайте её до запуска Maven. Направьте JDBC URL и `BOOKING_EXPECTED_DATABASE` в эту БД.
+Для полного набора запустите Docker и проверьте доступность Docker Engine командой `docker info`. Testcontainers запускает образ `postgres:18.7` и создаёт БД `booking_it` на автоматически выделенном порту. С профилем `postgres` Flyway применяет V1 и V3 к пустой схеме.
+
+```bash
+./mvnw test
+./mvnw -Dit.test=PostgresMigrationIT verify
+./mvnw verify
+./mvnw clean verify
+```
+
+`test` запускает быстрый набор через Surefire и работает при выключенном Docker. `verify` запускает быстрый набор и интеграционные тесты через Failsafe. Параметр `-Dit.test=PostgresMigrationIT` ограничивает набор Failsafe проверкой миграций. `clean verify` удаляет `target` перед сборкой и создаёт свежие отчёты. Отчёты Surefire и Failsafe находятся в `target/surefire-reports` и `target/failsafe-reports` соответственно.
+
+#### Результаты проверки
+
+| Команда | Surefire | Failsafe |
+| --- | ---: | ---: |
+| `./mvnw -Dit.test=PostgresMigrationIT verify` | 19 | 1 |
+| `./mvnw verify` | 19 | 4 |
+| `./mvnw clean verify` | 19 | 4 |
+
+Во всех трёх прогонах зафиксировано 0 падений, 0 ошибок и 0 пропусков. Полные прогоны включили проверку миграций и три сценария записи брони — фиксацию, откат и конфликт второй активной брони. [PostgresMigrationIT](src/test/java/com/learning/booking/PostgresMigrationIT.java) · [BookingPersistenceIT](src/test/java/com/learning/booking/BookingPersistenceIT.java)
+
+#### Проверка одной активной брони на слот
+
+PostgreSQL отклонил вторую вставку со статусом `ACTIVE` и вернул SQLSTATE `23505` по индексу `bookings_one_active_per_slot_idx`. После отката транзакции второй вставки тест передал UUID слота в запрос через `JdbcTemplate`.
+
+```sql
+SELECT count(*) FILTER (WHERE status = 'ACTIVE') AS active_count
+FROM public.bookings
+WHERE slot_id = ?;
+```
+
+Запрос вернул `active_count = 1`. UUID единственной активной записи совпал с UUID первой брони. При отдельной HTTP-проверке повторный `POST /api/v1/bookings` вернул `409 SLOT_ALREADY_BOOKED`. [Результаты HTTP-проверки](docs/postgresql-verification.md#http-приёмка)
+
+#### Проверки на локальной PostgreSQL
+
+Для ручного запуска smoke-тестов используйте отдельную локальную БД. Задайте её имя в `BOOKING_EXPECTED_DATABASE` и укажите параметры подключения.
 
 ```bash
 export BOOKING_EXPECTED_DATABASE=booking_app_test
@@ -89,7 +124,7 @@ createdb -h localhost -p 5432 -U "$SPRING_DATASOURCE_USERNAME" "$BOOKING_EXPECTE
 ./mvnw -Dtest=BookingPersistenceAcceptanceSmoke test
 ```
 
-Для `BookingRollbackSmoke` нужны свободные слоты из V2. Прогон с фиксацией сохраняет бронь на слоте `…0006`. Перед тестами с фиксированным `Clock` загрузите данные временной границы, а перед `BookingPersistenceAcceptanceSmoke` — отдельный слот Luna. [Проверка фиксации и отката](docs/jpa-transactions.md#проверка-фиксации-и-отката-брони) · [Данные для фиксированного Clock](docs/jpa-transactions.md#проверка-границы-startsat) · [Подготовка слота Luna](docs/build-verification.md#запуск-bookingpersistenceacceptancesmoke)
+Для `BookingRollbackSmoke` нужны свободные слоты из V2. Прогон с фиксацией сохраняет бронь на слоте `…0006`. Перед тестами с фиксированным `Clock` загрузите данные временной границы, а перед `BookingPersistenceAcceptanceSmoke` — отдельный слот Luna. [Проверка фиксации и отката](docs/jpa-transactions.md#проверка-фиксации-и-отката-брони) · [Данные для фиксированного Clock](docs/jpa-transactions.md#проверка-границы-startsat) · [Подготовка слота Luna и проверка истории](docs/build-verification.md#запуск-bookingpersistenceacceptancesmoke) · [Проверка оптимистической блокировки](docs/jpa-transactions.md#проверка-конфликта-version)
 
 ### HTTP-проверка и документация API
 
@@ -356,7 +391,6 @@ SQL-отчёт описывает успешную бронь, конфликт 
 
 ## Следующие задачи
 
-- Подключить Testcontainers для интеграционных проверок PostgreSQL с отдельной базой на каждый прогон.
 - Расширить проверки REST API с MockMvc и проверки сервисов с Mockito.
 - Реализовать регистрацию, вход и проверку ролей через Spring Security.
 
